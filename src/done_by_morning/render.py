@@ -74,6 +74,23 @@ ol.refs .url{color:var(--muted);font-size:.85rem}
 """
 
 
+def _markdown_no_raw_html(text: str) -> str:
+    """Render Markdown but escape any raw HTML.
+
+    The body is LLM output built from untrusted web search results, so a prompt-injected
+    page could otherwise smuggle <script> or event-handler markup into a published report.
+    """
+    converter = md.Markdown(extensions=["tables", "sane_lists"])
+    converter.preprocessors.deregister("html_block")
+    converter.inlinePatterns.deregister("html")
+    return converter.convert(text)
+
+
+def _safe_href(url: str) -> str:
+    """Only allow http(s) links from search results; anything else (javascript:, data:) -> '#'."""
+    return url if re.match(r"(?i)^https?://", url or "") else "#"
+
+
 def _link_citations(body_html: str) -> str:
     return re.sub(r"\[(\d+)\]", r'<a class="cite" href="#ref-\1">[\1]</a>', body_html)
 
@@ -84,10 +101,10 @@ def to_html(report: Report, back_link: tuple[str, str] | None = None) -> str:
         for k, v in _meta_rows(report)
     )
     plan = "".join(f"<li>{html.escape(q)}</li>" for q in report.sub_questions)
-    body = _link_citations(md.markdown(report.body_markdown, extensions=["tables", "sane_lists"]))
+    body = _link_citations(_markdown_no_raw_html(report.body_markdown))
     refs = (
         "".join(
-            f'<li id="ref-{s.id}"><a href="{html.escape(s.url, quote=True)}" rel="noopener">'
+            f'<li id="ref-{s.id}"><a href="{html.escape(_safe_href(s.url), quote=True)}" rel="noopener">'
             f'{html.escape(s.title)}</a><br><span class="url">{html.escape(s.url)}</span></li>'
             for s in report.sources
         )
